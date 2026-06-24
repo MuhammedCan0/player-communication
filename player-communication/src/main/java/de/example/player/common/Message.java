@@ -60,6 +60,19 @@ public class Message implements Serializable {
         return isShutdownSignal;
     }
 
+    /**
+     * Factory for a graceful shutdown control signal. Keeps the shutdown
+     * convention (flag + marker content) in one place instead of scattering
+     * it through the protocol logic.
+     *
+     * @param senderId the ID of the sending player
+     * @param recipientId the ID of the receiving player
+     * @return a message flagged as a shutdown signal
+     */
+    public static Message shutdownSignal(String senderId, String recipientId) {
+        return new Message("SHUTDOWN", senderId, recipientId, true);
+    }
+
     @Override
     public String toString() {
         return "Message{" +
