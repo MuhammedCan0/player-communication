@@ -34,7 +34,7 @@ public class SocketMainServer {
             SocketChannel channel = new SocketChannel(clientSocket);
 
             // Create PlayerB as responder (isInitiator=false)
-            Player playerB = new Player("PlayerB", channel, false);
+            Player playerB = new Player("PlayerB", "PlayerA", channel, false);
 
             // Run PlayerB in this thread (blocking)
             playerB.run();
