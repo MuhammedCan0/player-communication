@@ -31,7 +31,7 @@ public class SocketMainClient {
             SocketChannel channel = new SocketChannel(socket);
 
             // Create PlayerA as initiator (isInitiator=true)
-            Player playerA = new Player("PlayerA", channel, true);
+            Player playerA = new Player("PlayerA", "PlayerB", channel, true);
 
             // Run PlayerA in this thread (blocking)
             playerA.run();
