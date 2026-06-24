@@ -104,7 +104,7 @@ Abstract interface defining `send()`, `receive()`, `close()`, and `isOpen()`. Al
 
 ### Player
 Implements the communication protocol:
-- Maintains per-player message counter
+- Maintains its own sent and received message counters
 - Enforces initiator vs. responder roles
 - Manages the complete lifecycle with graceful shutdown
 - Transport-agnostic (works with any MessageChannel)
