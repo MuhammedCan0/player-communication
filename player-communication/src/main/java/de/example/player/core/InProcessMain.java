@@ -28,13 +28,13 @@ public class InProcessMain {
         // - sends to queueAtoB (sendQueue)
         // - receives from queueBtoA (receiveQueue)
         InProcessChannel channelA = new InProcessChannel(queueAtoB, queueBtoA);
-        Player playerA = new Player("PlayerA", channelA, true);
+        Player playerA = new Player("PlayerA", "PlayerB", channelA, true);
 
         // PlayerB (Responder):
         // - sends to queueBtoA (sendQueue) -- QUEUES ARE SWAPPED
         // - receives from queueAtoB (receiveQueue) -- QUEUES ARE SWAPPED
         InProcessChannel channelB = new InProcessChannel(queueBtoA, queueAtoB);
-        Player playerB = new Player("PlayerB", channelB, false);
+        Player playerB = new Player("PlayerB", "PlayerA", channelB, false);
 
         // Run both players in separate threads
         Thread threadA = new Thread(playerA, "PlayerA-Thread");
