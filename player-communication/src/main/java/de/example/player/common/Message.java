@@ -30,14 +30,15 @@ public class Message implements Serializable {
     }
 
     /**
-     * Constructor for a message (regular or shutdown signal).
+     * Full constructor. Private so the shutdown convention stays encapsulated:
+     * regular messages use the public constructor, shutdown signals the factory.
      *
      * @param content the message content
      * @param senderId the ID of the sending player
      * @param recipientId the ID of the receiving player
      * @param isShutdownSignal true if this is a shutdown signal, false for regular message
      */
-    public Message(String content, String senderId, String recipientId, boolean isShutdownSignal) {
+    private Message(String content, String senderId, String recipientId, boolean isShutdownSignal) {
         this.content = content;
         this.senderId = senderId;
         this.recipientId = recipientId;
