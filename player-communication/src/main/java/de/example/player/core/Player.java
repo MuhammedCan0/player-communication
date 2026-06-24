@@ -5,44 +5,47 @@ import de.example.player.common.MessageChannel;
 
 /**
  * Represents a player in the communication system.
- * 
+ *
  * Responsibility: Encapsulate all player behavior including:
  * - Maintaining individual message counters for the conversation
  * - Implementing the communication protocol (initiator vs. responder roles)
  * - Managing the complete message exchange lifecycle with graceful shutdown
  * - Being completely INDEPENDENT of the underlying transport mechanism (in-process or sockets)
- * 
+ *
  * The Player knows ONLY about the MessageChannel interface, never about concrete implementations.
  * This ensures maximum flexibility: the same Player logic works identically in Modus 5 (same JVM)
  * and Modus 7 (separate processes).
  */
 public class Player implements Runnable {
-    private final String playerId;
-    private final MessageChannel channel;
-    private int messageCounter;
-    private int receivedMessageCount;
+
+    /** Stop after the initiator has sent and received this many messages. */
     private static final int STOP_THRESHOLD = 10;
+
+    private final String playerId;
+    private final String opponentId;
+    private final MessageChannel channel;
     private final boolean isInitiator;
-    private volatile boolean shouldShutdown;
+
+    private int sentCount;
+    private int receivedCount;
 
     /**
      * Creates a new Player.
      *
      * @param playerId the unique identifier for this player (e.g., "PlayerA")
+     * @param opponentId the identifier of the other player this one talks to
      * @param channel the communication channel for sending/receiving messages
      * @param isInitiator true if this player should initiate the conversation, false if responder
      */
-    public Player(String playerId, MessageChannel channel, boolean isInitiator) {
+    public Player(String playerId, String opponentId, MessageChannel channel, boolean isInitiator) {
         this.playerId = playerId;
+        this.opponentId = opponentId;
         this.channel = channel;
-        this.messageCounter = 0;
-        this.receivedMessageCount = 0;
         this.isInitiator = isInitiator;
-        this.shouldShutdown = false;
     }
 
     /**
-     * Main execution loop. Runs as a separate thread or process.
+     * Main execution loop. Runs as a separate thread (Modus 5) or process (Modus 7).
      */
     @Override
     public void run() {
@@ -57,113 +60,75 @@ public class Player implements Runnable {
             e.printStackTrace();
         } finally {
             channel.close();
-            System.out.println("[" + playerId + "] Shutdown complete");
+            log("Shutdown complete");
         }
     }
 
     /**
-     * Initiator logic: sends first message, then alternates between receiving and sending
-     * until 10 messages are sent AND 10 are received, then gracefully shuts down.
+     * Initiator logic: sends the first message, then for every reply it receives it applies
+     * the protocol rule (received message concatenated with its own send counter) and sends
+     * it back. Stops once it has sent AND received STOP_THRESHOLD messages, then signals a
+     * graceful shutdown.
      */
     private void runAsInitiator() throws Exception {
-        System.out.println("[" + playerId + "] Starting as INITIATOR");
+        log("Starting as INITIATOR");
 
-        while (receivedMessageCount < STOP_THRESHOLD) {
-            // SEND: initiator always sends first in each round
-            messageCounter++;
-            String content = "Message [" + playerId + ":" + messageCounter + "]";
-            Message msg = new Message(content, playerId, getOtherId());
-            channel.send(msg);
-            System.out.println("[" + playerId + "] SENT: " + content);
+        // Content of the last message received; null until the very first message,
+        // which has nothing to concatenate yet (use case step 2).
+        String lastReceived = null;
 
-            // RECEIVE: wait for response
-            Message receivedMsg = channel.receive();
-            
-            // Check for shutdown signal from responder (should not happen in normal flow)
-            if (receivedMsg.isShutdownSignal()) {
-                System.out.println("[" + playerId + "] Received shutdown signal from responder");
-                break;
+        while (receivedCount < STOP_THRESHOLD) {
+            sentCount++;
+            String content = (lastReceived == null)
+                    ? token()
+                    : lastReceived + " " + token();
+            channel.send(new Message(content, playerId, opponentId));
+            log("SENT: " + content);
+
+            Message reply = channel.receive();
+            if (reply.isShutdownSignal()) {
+                log("Received shutdown signal from responder");
+                return;
             }
 
-            receivedMessageCount++;
-            System.out.println("[" + playerId + "] RECEIVED: " + receivedMsg.getContent());
-
-            // Check stop condition
-            if (receivedMessageCount >= STOP_THRESHOLD) {
-                System.out.println("[" + playerId + "] Stop condition reached (10 sent, 10 received)");
-                break;
-            }
+            receivedCount++;
+            lastReceived = reply.getContent();
+            log("RECEIVED: " + reply.getContent());
         }
 
-        // Send graceful shutdown signal to responder
-        System.out.println("[" + playerId + "] Initiating graceful shutdown...");
-        Message shutdownMsg = new Message("SHUTDOWN", playerId, getOtherId(), true);
-        channel.send(shutdownMsg);
+        log("Stop condition reached (" + STOP_THRESHOLD + " sent, " + STOP_THRESHOLD + " received)");
+        log("Initiating graceful shutdown...");
+        channel.send(Message.shutdownSignal(playerId, opponentId));
     }
 
     /**
-     * Responder logic: receives messages and responds with concatenated content + counter.
-     * Continues until shutdown signal is received from initiator.
+     * Responder logic: for each received message, replies with that message concatenated
+     * with its own send counter. Runs until the initiator sends a shutdown signal.
      */
     private void runAsResponder() throws Exception {
-        System.out.println("[" + playerId + "] Starting as RESPONDER");
+        log("Starting as RESPONDER");
 
-        while (!shouldShutdown && channel.isOpen()) {
-            try {
-                // RECEIVE: wait for message from initiator
-                Message receivedMsg = channel.receive();
-
-                // Check for shutdown signal
-                if (receivedMsg.isShutdownSignal()) {
-                    System.out.println("[" + playerId + "] Received shutdown signal from initiator");
-                    shouldShutdown = true;
-                    break;
-                }
-
-                receivedMessageCount++;
-                System.out.println("[" + playerId + "] RECEIVED: " + receivedMsg.getContent());
-
-                // SEND: respond with concatenated content + own counter
-                messageCounter++;
-                String responseContent = receivedMsg.getContent() + " [" + playerId + ":" + messageCounter + "]";
-                Message response = new Message(responseContent, playerId, receivedMsg.getSenderId());
-                channel.send(response);
-                System.out.println("[" + playerId + "] SENT: " + responseContent);
-
-            } catch (Exception e) {
-                // Channel might be closed or interrupted
-                if (channel.isOpen()) {
-                    throw e;
-                }
-                break;
+        while (channel.isOpen()) {
+            Message received = channel.receive();
+            if (received.isShutdownSignal()) {
+                log("Received shutdown signal from initiator");
+                return;
             }
+
+            log("RECEIVED: " + received.getContent());
+            sentCount++;
+            String content = received.getContent() + " " + token();
+            channel.send(new Message(content, playerId, received.getSenderId()));
+            log("SENT: " + content);
         }
     }
 
-    /**
-     * Get the ID of the other player in this two-player system.
-     */
-    private String getOtherId() {
-        return playerId.equals("PlayerA") ? "PlayerB" : "PlayerA";
+    /** This player's contribution to the growing message: its id and current send count. */
+    private String token() {
+        return "[" + playerId + ":" + sentCount + "]";
     }
 
-    /**
-     * Gracefully request shutdown.
-     */
-    public void shutdown() {
-        shouldShutdown = true;
-    }
-
-    // Accessors for testing/monitoring
-    public String getPlayerId() {
-        return playerId;
-    }
-
-    public int getMessageCount() {
-        return messageCounter;
-    }
-
-    public int getReceivedCount() {
-        return receivedMessageCount;
+    private void log(String message) {
+        System.out.println("[" + playerId + "] " + message);
     }
 }
